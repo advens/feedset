@@ -80,7 +80,7 @@ def enrich_document(cfg: dict, key: str, account: str, license_key: str) -> dict
                 "dest": str(row["dest"]),
             }
         )
-    return {
+    document = {
         "output": str(cfg["output"]),
         "geoip": {
             "account_id": account,
@@ -90,6 +90,13 @@ def enrich_document(cfg: dict, key: str, account: str, license_key: str) -> dict
         },
         "feeds": feeds,
     }
+    warninglists = cfg.get("warninglists")
+    if warninglists is not None:
+        document["warninglists"] = {
+            "psl": str(warninglists["psl"]),
+            "lists": [str(path) for path in warninglists["lists"]],
+        }
+    return document
 
 
 def render(cfg: dict, env: dict[str, str] | None = None) -> None:

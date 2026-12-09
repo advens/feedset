@@ -186,7 +186,79 @@ class ConfigTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, message):
                     load_config(path)
 
+def _warninglists(tmp: Path) -> dict:
+    return {
+        "psl": str(tmp / "public_suffix_list.dat"),
+        "lists": [
+            str(tmp / "lists" / "dynamic-dns" / "list.json"),
+            str(tmp / "lists" / "public-dns-v4" / "list.json"),
+        ],
+    }
+
+
+class WarninglistConfigTests(unittest.TestCase):
+    def _load(self, tmp: Path, value: object) -> dict:
+        cfg = _layout(tmp)
+        cfg["warninglists"] = value
+        path = tmp / "feedset.json"
+        path.write_text(json.dumps(cfg) + "\n", encoding="utf-8")
+        return load_config(path)
+
+    def test_absent_is_none(self):
+        with tempfile.TemporaryDirectory() as raw:
+            tmp = Path(raw)
+            _layout(tmp)
+            self.assertIsNone(load_config(tmp / "feedset.json")["warninglists"])
+
+    def test_accepted(self):
+        with tempfile.TemporaryDirectory() as raw:
+            tmp = Path(raw)
+            got = self._load(tmp, _warninglists(tmp))["warninglists"]
+            self.assertEqual(got["psl"], tmp / "public_suffix_list.dat")
+            self.assertEqual([path.parent.name for path in got["lists"]], ["dynamic-dns", "public-dns-v4"])
+
+    def test_refused(self):
+        cases = [
+            ("not an object", ["a"], "warninglists must be an object"),
+            ("no psl", {"lists": ["/a/list.json"]}, "warninglists needs psl and lists"),
+            ("no lists", {"psl": "/a/psl.dat"}, "warninglists needs psl and lists"),
+            ("extra key", {"psl": "/a/psl.dat", "lists": ["/a/list.json"], "x": 1}, "warninglists needs psl and lists"),
+            ("empty lists", {"psl": "/a/psl.dat", "lists": []}, "non-empty list"),
+            ("lists not a list", {"psl": "/a/psl.dat", "lists": "/a/list.json"}, "non-empty list"),
+            ("relative psl", {"psl": "psl.dat", "lists": ["/a/list.json"]}, "warninglists psl must be an absolute path"),
+            ("dotdot psl", {"psl": "/a/../psl.dat", "lists": ["/a/list.json"]}, "warninglists psl must be an absolute path"),
+            ("relative list", {"psl": "/a/psl.dat", "lists": ["list.json"]}, "warninglists list must be an absolute path"),
+            ("dotdot list", {"psl": "/a/psl.dat", "lists": ["/a/../list.json"]}, "warninglists list must be an absolute path"),
+            ("list not a string", {"psl": "/a/psl.dat", "lists": [3]}, "warninglists list is missing"),
+            ("repeated list", {"psl": "/a/psl.dat", "lists": ["/a/list.json", "/a/list.json"]}, "warninglists list is repeated"),
+        ]
+        for label, value, message in cases:
+            with self.subTest(label), tempfile.TemporaryDirectory() as raw:
+                with self.assertRaisesRegex(ValueError, message):
+                    self._load(Path(raw), value)
+
+
 class RenderTests(unittest.TestCase):
+    def test_warninglists_are_copied_to_enrich(self):
+        with tempfile.TemporaryDirectory() as raw:
+            tmp = Path(raw)
+            cfg = _layout(tmp)
+            cfg["warninglists"] = _warninglists(tmp)
+            path = tmp / "feedset.json"
+            path.write_text(json.dumps(cfg) + "\n", encoding="utf-8")
+            render(load_config(path), ENV)
+            document = json.loads((tmp / "work" / "enrich.json").read_text(encoding="utf-8"))
+            self.assertEqual(document["warninglists"], cfg["warninglists"])
+            self.assertEqual([row["type"] for row in document["feeds"]], ["misp", "overlay"])
+
+    def test_no_warninglists_no_key(self):
+        with tempfile.TemporaryDirectory() as raw:
+            tmp = Path(raw)
+            _layout(tmp)
+            render(load_config(tmp / "feedset.json"), ENV)
+            document = json.loads((tmp / "work" / "enrich.json").read_text(encoding="utf-8"))
+            self.assertNotIn("warninglists", document)
+
     def test_local_tables_are_not_enrich_rows(self):
         with tempfile.TemporaryDirectory() as raw:
             tmp = Path(raw)
