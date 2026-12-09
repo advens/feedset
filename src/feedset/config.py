@@ -55,6 +55,7 @@ def load_config(path: Path) -> dict:
         "sigma",
         "indicators",
         "harvest",
+        "warninglists",
     }
     if unknown:
         raise ValueError("feedset config has an unknown key")
@@ -78,6 +79,7 @@ def load_config(path: Path) -> dict:
         "sigma": _sigma(data.get("sigma")),
         "indicators": _indicators(data.get("indicators", [])),
         "harvest": _harvest(data.get("harvest")),
+        "warninglists": _warninglists(data.get("warninglists")),
     }
     return cfg
 
@@ -295,6 +297,23 @@ def _indicators(value: object) -> list[dict]:
             raise ValueError("indicator path is refused")
         rows.append({"name": name, "type": kind, "layer": layer, "path": path})
     return rows
+
+
+def _warninglists(value: object) -> dict | None:
+    """Optional. ``psl`` is one file, ``lists`` one or more MISP list files."""
+    if value is None:
+        return None
+    if not isinstance(value, dict):
+        raise ValueError("warninglists must be an object")
+    if set(value) != {"psl", "lists"}:
+        raise ValueError("warninglists needs psl and lists")
+    lists = value.get("lists")
+    if not isinstance(lists, list) or not lists:
+        raise ValueError("warninglists lists must be a non-empty list")
+    paths = [_abs(item, "warninglists list") for item in lists]
+    if len(set(paths)) != len(paths):
+        raise ValueError("warninglists list is repeated")
+    return {"psl": _abs(value.get("psl"), "warninglists psl"), "lists": paths}
 
 
 def _harvest(value: object) -> dict | None:

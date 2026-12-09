@@ -109,7 +109,7 @@ files the paths point at. `build` does.
 `misp`, `geoip`, `overlay`, `ua`, `tld`, and `sigma` are required
 objects. A feed set without the user-agent table or the public-suffix
 table is not a config this program accepts. `harvest` is optional.
-`render` and `build` ignore it.
+`render` and `build` ignore it. `warninglists` is optional.
 
 ### misp
 
@@ -209,6 +209,32 @@ five of these types: `indicators.csv`, `indicators.txt`,
 Addresses in those files are documentation ranges. Names are
 RFC 2606.
 
+### warninglists
+
+Optional. Omitted, or JSON `null`, means no filter. Otherwise an
+object with exactly two keys, `psl` and `lists`.
+
+| Field | Required | Meaning |
+|---|---|---|
+| `psl` | yes | Absolute path of the public suffix list (`public_suffix_list.dat`). |
+| `lists` | yes | Non-empty list of absolute paths, each a MISP warninglist `list.json`. A path appears once. |
+
+`render` copies the object unchanged into `enrich.json` as its
+top-level `warninglists` object. `feedset` does not open the files.
+`enrich build` drops the indicators those files list. A missing file
+or a list type `enrich` refuses fails that build, and the enrich
+generation is not published.
+
+```json
+"warninglists": {
+  "psl": "/var/lib/enrich/public_suffix_list.dat",
+  "lists": [
+    "/var/lib/enrich/misp-warninglists/lists/dynamic-dns/list.json",
+    "/var/lib/enrich/misp-warninglists/lists/public-dns-v4/list.json"
+  ]
+}
+```
+
 ### sigma
 
 | Field | Required | Meaning |
@@ -301,6 +327,9 @@ two feeds are absent here. Their bytes are published by `build` from
   ]
 }
 ```
+
+When `feedset.json` has `warninglists`, `enrich.json` has the same
+object at the top level, after `feeds`.
 
 `docs/examples/enrich.json` is the render of
 `docs/examples/feedset.json`, including the five sample indicator
