@@ -17,7 +17,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from feedset.build import _reason, _require_overlay, _require_table, build  # noqa: E402
+from feedset.build import _reason, _require_overlay, _require_table, build, detect_names  # noqa: E402
 from feedset.cli import main  # noqa: E402
 from feedset.config import load_config  # noqa: E402
 from feedset.errors import Busy  # noqa: E402
@@ -425,38 +425,81 @@ class BuildTests(unittest.TestCase):
             self.assertEqual((tmp / "publish" / "tld.json").read_text(), "previous\n")
             self.assertFalse((tmp / "publish" / "rules.sigmac").exists())
 
+    def _sigmac_build(self, tmp: Path, meta: bytes | None, previous: bytes = b"") -> tuple[list, list, list]:
+        cfg = _layout(tmp)
+        if previous:
+            (tmp / "publish" / "rules.sigmac").write_bytes(previous)
+        cfg["sigma"] = {
+            "rules": str(tmp / "rules"),
+            "sigmac": "libsigma-sigmac",
+            "fields": str(tmp / "fields.txt"),
+            "placeholders": str(tmp / "placeholders.yml"),
+        }
+        (tmp / "feedset.json").write_text(json.dumps(cfg) + "\n", encoding="utf-8")
+        loaded = load_config(tmp / "feedset.json")
+        render(loaded, ENV)
+        calls: list = []
+
+        def run(argv, timeout):
+            calls.append(argv)
+            if argv[0] == "libsigma-sigmac":
+                Path(argv[argv.index("-o") + 1]).write_bytes(b"sigmac")
+                Path(argv[argv.index("--corr") + 1]).write_bytes(b"{}")
+                if meta is not None:
+                    Path(argv[argv.index("--meta") + 1]).write_bytes(meta)
+                return subprocess.CompletedProcess(argv, 0, "", "")
+            return subprocess.CompletedProcess(argv, 1, "", "")
+
+        published, errors = build(loaded, run=run, only="detect")
+        return published, errors, calls
+
     def test_sigmac_form_runs_libsigma_sigmac(self):
         with tempfile.TemporaryDirectory() as raw:
             tmp = Path(raw)
-            cfg = _layout(tmp)
-            cfg["sigma"] = {
-                "rules": str(tmp / "rules"),
-                "sigmac": "libsigma-sigmac",
-                "fields": str(tmp / "fields.txt"),
-                "placeholders": str(tmp / "placeholders.yml"),
-            }
-            (tmp / "feedset.json").write_text(json.dumps(cfg) + "\n", encoding="utf-8")
-            loaded = load_config(tmp / "feedset.json")
-            render(loaded, ENV)
-            calls: list = []
-
-            def run(argv, timeout):
-                calls.append(argv)
-                if argv[0] == "libsigma-sigmac":
-                    Path(argv[argv.index("-o") + 1]).write_bytes(b"sigmac")
-                    Path(argv[argv.index("--corr") + 1]).write_bytes(b"{}")
-                    return subprocess.CompletedProcess(argv, 0, "", "")
-                return subprocess.CompletedProcess(argv, 1, "", "")
-
-            published, errors = build(loaded, run=run, only="detect")
+            meta = b'{"version": 1, "rules": {"0": {"title": "x"}}}\n'
+            published, errors, calls = self._sigmac_build(tmp, meta)
             self.assertEqual(errors, [])
             self.assertEqual(published, ["detect"])
             argv = calls[-1]
             self.assertEqual(argv[:2], ["libsigma-sigmac", str(tmp / "rules")])
             self.assertEqual(argv[argv.index("--fields") + 1], str(tmp / "fields.txt"))
             self.assertEqual(argv[argv.index("--placeholders") + 1], str(tmp / "placeholders.yml"))
+            self.assertEqual(Path(argv[argv.index("--meta") + 1]).name, "rules.meta.json")
             self.assertNotIn("compile", argv)
             self.assertEqual((tmp / "publish" / "rules.sigmac").read_bytes(), b"sigmac")
+            self.assertEqual((tmp / "publish" / "rules.meta.json").read_bytes(), meta)
+
+    def test_sigmac_metadata_is_checked_before_publish(self):
+        for meta in (None, b"", b"[]\n", b'{"version": 2, "rules": {}}\n', b'{"version": 1, "rules": []}\n'):
+            with self.subTest(meta=meta), tempfile.TemporaryDirectory() as raw:
+                tmp = Path(raw)
+                published, errors, _ = self._sigmac_build(tmp, meta, previous=b"previous")
+                self.assertEqual(published, [])
+                self.assertEqual(len(errors), 1)
+                self.assertIn(errors[0], ("sigmac metadata is unreadable", "sigmac failed"))
+                self.assertEqual((tmp / "publish" / "rules.sigmac").read_bytes(), b"previous")
+                self.assertFalse((tmp / "publish" / "rules.meta.json").exists())
+
+    def test_module_form_publishes_no_metadata(self):
+        with tempfile.TemporaryDirectory() as raw:
+            tmp = Path(raw)
+            _layout(tmp)
+            calls: list = []
+            published, errors = self._run(tmp, calls)
+            self.assertEqual(errors, [])
+            compile_argv = [argv for argv in calls if "compile" in argv][-1]
+            self.assertNotIn("--meta", compile_argv)
+            self.assertFalse((tmp / "publish" / "rules.meta.json").exists())
+
+    def test_detect_names_follow_the_compiler(self):
+        self.assertEqual(
+            detect_names({"sigmac": "libsigma-sigmac"}),
+            ("ua.json", "tld.json", "rules.sigmac", "rules.corr.json", "rules.meta.json"),
+        )
+        self.assertEqual(
+            detect_names({"python": "python3", "module": "sigmac"}),
+            ("ua.json", "tld.json", "rules.sigmac", "rules.corr.json"),
+        )
 
     def test_busy_lock(self):
         with tempfile.TemporaryDirectory() as raw:

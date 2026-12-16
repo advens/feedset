@@ -6,7 +6,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from feedset.build import build
+from feedset.build import build, detect_names
 from feedset.config import load_config
 from feedset.errors import Busy, FeedsetError
 from feedset.harvest import harvest
@@ -15,7 +15,6 @@ from feedset.render import render
 ENRICH_LINE = (
     "enrich: threat.thrt threat.thrt_overlay GeoLite2-City.mmdb GeoLite2-ASN.mmdb"
 )
-DETECT_LINE = "detect: ua.json tld.json rules.sigmac rules.corr.json"
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -79,7 +78,10 @@ def main(argv: list[str] | None = None) -> int:
         print(str(exc), file=sys.stderr)
         return 1
     for name in published:
-        print(ENRICH_LINE if name == "enrich" else DETECT_LINE)
+        if name == "enrich":
+            print(ENRICH_LINE)
+        else:
+            print("detect: " + " ".join(detect_names(cfg["sigma"])))
     for error in errors:
         print(error, file=sys.stderr)
     return 1 if errors else 0

@@ -21,6 +21,7 @@ ENRICH_NAMES = (
     "GeoLite2-ASN.mmdb",
 )
 DETECT_NAMES = ("ua.json", "tld.json", "rules.sigmac", "rules.corr.json")
+META_NAME = "rules.meta.json"
 _TABLE_CAP = 32 << 20
 
 Runner = Callable[[list[str], int], subprocess.CompletedProcess[str]]
@@ -233,11 +234,19 @@ def _publish_enrich(cfg: dict) -> None:
     _publish(cfg["publish"], named)
 
 
-def sigmac_argv(sigma: dict, artifact: Path, corr: Path) -> list[str]:
-    """The compile command for the configured compiler."""
+def detect_names(sigma: dict) -> tuple[str, ...]:
+    """The names the detect generation publishes for the configured compiler."""
+    if "sigmac" in sigma:
+        return DETECT_NAMES + (META_NAME,)
+    return DETECT_NAMES
+
+
+def sigmac_argv(sigma: dict, artifact: Path, corr: Path, meta: Path) -> list[str]:
+    """The compile command for the configured compiler. ``meta`` is passed
+    only to libsigma-sigmac; the module form writes no metadata."""
     rules = str(sigma["rules"])
     if "sigmac" in sigma:
-        argv = [sigma["sigmac"], rules, "-o", str(artifact), "--corr", str(corr)]
+        argv = [sigma["sigmac"], rules, "-o", str(artifact), "--corr", str(corr), "--meta", str(meta)]
         for key in ("fields", "placeholders"):
             if key in sigma:
                 argv += [f"--{key}", str(sigma[key])]
@@ -270,18 +279,20 @@ def _publish_detect(cfg: dict, *, run: Runner, fetched: bool) -> None:
     with tempfile.TemporaryDirectory(prefix=".feedset-sigmac-", dir=str(parent)) as tmp:
         artifact = Path(tmp) / "rules.sigmac"
         corr = Path(tmp) / "rules.corr.json"
-        proc = run(sigmac_argv(cfg["sigma"], artifact, corr), cfg["timeout_sigma"])
+        meta = Path(tmp) / META_NAME
+        proc = run(sigmac_argv(cfg["sigma"], artifact, corr, meta), cfg["timeout_sigma"])
         if proc.returncode != 0 or not _regular_size(artifact) or not _regular_size(corr):
             raise FeedsetError("sigmac failed")
-        _publish(
-            parent,
-            {
-                "ua.json": ua,
-                "tld.json": tld,
-                "rules.sigmac": artifact,
-                "rules.corr.json": corr,
-            },
-        )
+        named = {
+            "ua.json": ua,
+            "tld.json": tld,
+            "rules.sigmac": artifact,
+            "rules.corr.json": corr,
+        }
+        if META_NAME in detect_names(cfg["sigma"]):
+            _require_meta(meta)
+            named[META_NAME] = meta
+        _publish(parent, named)
 
 
 def _materialize_table(row: dict, *, fetched: bool) -> Path:
@@ -297,6 +308,16 @@ def _materialize_table(row: dict, *, fetched: bool) -> Path:
     except FeedsetError as exc:
         raise FeedsetError(f"{row['kind']}.json is missing") from exc
     return dest
+
+
+def _require_meta(path: Path) -> None:
+    """rules.meta.json is a version 1 object with a rules object."""
+    try:
+        data = _load_object(path)
+    except FeedsetError as exc:
+        raise FeedsetError("sigmac metadata is unreadable") from exc
+    if data.get("version") != 1 or not isinstance(data.get("rules"), dict):
+        raise FeedsetError("sigmac metadata is unreadable")
 
 
 def _require_overlay(path: Path) -> None:
@@ -400,7 +421,7 @@ def _publish(dest_dir: Path, named: dict[str, Path]) -> None:
     staged: list[tuple[Path, Path]] = []
     try:
         for name, src in named.items():
-            if name not in ENRICH_NAMES and name not in DETECT_NAMES:
+            if name not in ENRICH_NAMES and name not in DETECT_NAMES and name != META_NAME:
                 raise FeedsetError("feed name is refused")
             target = dest_dir / name
             if target.is_symlink():
