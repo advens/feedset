@@ -1,6 +1,7 @@
 # feedset manual
 
-`feedset` publishes eight files into one directory. Read
+`feedset` publishes eight files into one directory, nine when the
+compiler is `libsigma-sigmac`. Read
 [the README](../README.md) for the two generations and the failure
 rules. This file is the config and the command.
 
@@ -20,7 +21,7 @@ rules. This file is the config and the command.
 /var/lib/enrich/ua.json              work copy, from a path or from fetch
 /var/lib/enrich/tld.json
 /var/lib/feeds/catalog/ua.json       harvest output, beside tld.json and PIN
-/var/lib/feeds/1/                    publish directory, the eight names
+/var/lib/feeds/1/                    publish directory, the published names
 ```
 
 The paths are yours. The names inside the publish directory are not.
@@ -96,7 +97,7 @@ files the paths point at. `build` does.
 | Field | Required | Meaning |
 |---|---|---|
 | `enrich_config` | yes | Where `render` writes `enrich.json`. Absolute. |
-| `publish` | yes | Directory that receives the eight names. Absolute. |
+| `publish` | yes | Directory that receives the published names. Absolute. |
 | `work` | yes | Directory for the lock default and the fetch config. Absolute. |
 | `output` | yes | `threat.thrt` work path. Absolute. Passed through as `enrich` `output`. |
 | `enrich` | no | `enrich` executable. Default `enrich`. An absolute path, or a single token with no slash. |
@@ -166,8 +167,8 @@ Exactly one source:
 The checked document is UTF-8 JSON, at most 32 MiB, a JSON object,
 with `entries` a non-empty array. `classifiers`, when present, is an
 array. Any other shape is a detect failure: `sigmac` is not started,
-and `ua.json`, `tld.json`, `rules.sigmac`, and `rules.corr.json` in
-the publish directory stay as they were.
+and `ua.json`, `tld.json`, `rules.sigmac`, `rules.corr.json`, and
+`rules.meta.json` in the publish directory stay as they were.
 
 `feedset` does not interpret an entry. The enricher does the lookup.
 The matcher uses the compiled rules that were written against those
@@ -257,7 +258,7 @@ With `sigmac` the command is the following, and `--fields` and
 `--placeholders` are passed only when they are set:
 
 ```
-<sigmac> <rules> -o <tmp>/rules.sigmac --corr <tmp>/rules.corr.json [--fields <fields>] [--placeholders <placeholders>]
+<sigmac> <rules> -o <tmp>/rules.sigmac --corr <tmp>/rules.corr.json --meta <tmp>/rules.meta.json [--fields <fields>] [--placeholders <placeholders>]
 ```
 
 feedset does not read `fields` or `placeholders`. A missing file is a
@@ -266,6 +267,14 @@ compiler failure.
 Both outputs must be non-empty regular files. They are published
 with `ua.json` and `tld.json` after the compile. A failure before
 that publish touches none of the four names.
+
+With `sigmac`, `rules.meta.json` is a third output: per-rule metadata
+keyed by the rule id in `rules.sigmac`. It must be a JSON object of at
+most 32 MiB with `version` 1 and a `rules` object. Any other shape is
+a detect failure, and none of the five names changes. `--meta` needs
+`libsigma-sigmac` 0.4.0 or later; an earlier one exits non-zero on
+the unknown option. The module form writes no metadata and publishes
+no `rules.meta.json`.
 
 ## Secrets
 
@@ -379,7 +388,8 @@ Default, both generations:
    just stored, and it is checked the same way. A bad table does
    not start `sigmac`.
 7. Compile. Publish `ua.json`, `tld.json`, `rules.sigmac`, and
-   `rules.corr.json`, or leave all four.
+   `rules.corr.json`, with `rules.meta.json` when the compiler is
+   `sigmac`, or leave them all.
 
 Publish mode is `0640`. Each name is staged in a private directory
 under `publish` and then renamed into place. A check that fails
@@ -394,6 +404,8 @@ else:
 enrich: threat.thrt threat.thrt_overlay GeoLite2-City.mmdb GeoLite2-ASN.mmdb
 detect: ua.json tld.json rules.sigmac rules.corr.json
 ```
+
+With `sigmac` the detect line ends with `rules.meta.json`.
 
 A generation that did not publish prints its reason on stderr. The
 reason is a fixed sentence, or the last `enrich:` line that does not

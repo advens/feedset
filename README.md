@@ -4,7 +4,8 @@ Build the directory an enricher and a Sigma matcher read. The
 manual is [docs/manual.md](docs/manual.md). Read it before changing
 the command or the config.
 
-The directory has eight names. They move in two generations. A
+The directory has eight names, nine when the compiler is
+`libsigma-sigmac`. They move in two generations. A
 generation that fails leaves its previous files in place.
 
 | File | Generation | What it is |
@@ -17,12 +18,13 @@ generation that fails leaves its previous files in place.
 | `tld.json` | detect | Public-suffix table. Same check as `ua.json`. A row from `harvest` has `tld`, `class`, and `label`. |
 | `rules.sigmac` | detect | Compiled Sigma rules. |
 | `rules.corr.json` | detect | Correlation file from the same compile. |
+| `rules.meta.json` | detect | Per-rule metadata from the same compile, keyed by rule id. `libsigma-sigmac` only. A matcher does not read it. |
 
 The user-agent table and the public-suffix table are part of the
 detect generation, with the compiled rules. `build` does not make
 them. A local `path` is copied. A `url` is stored by `enrich fetch`.
 `sigmac` runs only after both tables have been checked. On success
-the four detect files are published together.
+the detect files are published together.
 
 `feedset harvest` is a separate command. It writes `ua.json`,
 `tld.json`, and a one-line `PIN` into `harvest.dest` from a Sigma
@@ -33,9 +35,9 @@ different source. The [manual](docs/manual.md) section `harvest` is
 the contract for the walk, the stamp, and `--check`.
 
 `libenrich` owns `.thrt`, `.ovly`, and the MaxMind download.
-`libsigma` owns `.sigmac` and the correlation file. `feedset` writes
-the enrich config, runs those two programs, and publishes the eight
-names.
+`libsigma` owns `.sigmac`, the correlation file, and the rule
+metadata. `feedset` writes the enrich config, runs those two
+programs, and publishes the names above.
 
 ```
 make test
@@ -163,6 +165,9 @@ work files when a command succeeds.
   is not started.
 - `sigmac` exits non-zero, or either output is empty: the detect
   generation is not published.
+- `libsigma-sigmac` writes no `rules.meta.json`, or one that is not a
+  version 1 object with a `rules` object: the detect generation is not
+  published.
 - A second `build` or `harvest` that cannot take the lock exits 75.
   It does not start `enrich`, `sigmac`, or a download.
 - `harvest` refuses the archive, or either table has no rows, before
